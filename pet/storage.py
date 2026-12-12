@@ -86,10 +86,10 @@ class SaveStore:
 
     def save(self, data_dict):
         """Write payload to tmp, verify CRC32 readback, rotate primary to backup, and promote tmp."""
-        payload_str = canonical_json(data_dict)
-        crc = crc32_bytes(payload_str.encode("utf-8"))
-        envelope = '{"schema_version":%d,"data":%s,"crc32":%d}' % (SCHEMA_VERSION, payload_str, crc)
         try:
+            payload_str = canonical_json(data_dict)
+            crc = crc32_bytes(payload_str.encode("utf-8"))
+            envelope = '{"schema_version":%d,"data":%s,"crc32":%d}' % (SCHEMA_VERSION, payload_str, crc)
             with open(self.tmp, "w") as f:
                 f.write(envelope)
             if _read_and_verify(self.tmp) is None:
@@ -122,8 +122,14 @@ def load_wifi_config(base_dir="/"):
         try:
             with open(path, "r") as f:
                 obj = json.loads(f.read())
-            ssid = str(obj.get("SSID", "")).strip()
-            pwd = str(obj.get("PASSWORD", ""))
+            if not isinstance(obj, dict):
+                continue
+            raw_ssid = obj.get("SSID")
+            if not isinstance(raw_ssid, str):
+                continue
+            ssid = raw_ssid.strip()
+            raw_pwd = obj.get("PASSWORD", "")
+            pwd = "" if raw_pwd is None else str(raw_pwd)
             if ssid:
                 return {"SSID": ssid, "PASSWORD": pwd}
         except Exception:
@@ -133,13 +139,16 @@ def load_wifi_config(base_dir="/"):
 
 def save_wifi_config(ssid, password, base_dir="/"):
     """Atomically write Wi-Fi credentials to wifi.json without touching pet_save.*."""
-    ssid = str(ssid).strip()
+    if ssid is None or not isinstance(ssid, str):
+        return False
+    ssid = ssid.strip()
     if not ssid:
         return False
+    pwd = "" if password is None else str(password)
     tmp_path = _join(base_dir, "wifi.json.tmp")
     dst_path = _join(base_dir, "wifi.json")
     try:
-        payload = canonical_json({"SSID": ssid, "PASSWORD": str(password)})
+        payload = canonical_json({"SSID": ssid, "PASSWORD": pwd})
         with open(tmp_path, "w") as f:
             f.write(payload)
         _safe_remove(dst_path)

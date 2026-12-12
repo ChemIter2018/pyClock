@@ -2,10 +2,12 @@ import json
 import os
 import tempfile
 import sys
+import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pet"))
-from net_web import NetManager, WebRouter, parse_http_request  # noqa: E402
+from net_web import AP_TIMEOUT_MS, NetManager, WebRouter, _unquote, parse_http_request  # noqa: E402
 from pet_state import PetState  # noqa: E402
 
 
@@ -112,6 +114,43 @@ class TestWebRouter(unittest.TestCase):
             self.assertEqual(label, "DAY1")
             self.assertEqual(epoch, 0)
             self.assertEqual(nm.poll(1000), {"ntp_just_synced": False, "wifi_changed": False, "ap_exited": False})
+
+    def test_rejected_web_action_does_not_invoke_on_mutation(self):
+        self.pet.sleeping = True
+        code, _, chunks = self.router.handle_lan("POST", "/api/action", {"type": "play"}, b"")
+        self.assertEqual(code, 200)
+        body = json.loads(b"".join(chunks).decode("utf-8"))
+        self.assertFalse(body["ok"])
+        self.assertEqual(self.mutations, [])
+
+    def test_malformed_utf8_and_invalid_percent_encoding_do_not_raise(self):
+        raw = b"GET /api/state?bad=%FF&ws=%20%20&space=%+A&half=%20 HTTP/1.1\r\nX-Bad: \xff\xfe\r\n\r\n"
+        method, path, query, _ = parse_http_request(raw)
+        self.assertEqual(method, "GET")
+        self.assertEqual(path, "/api/state")
+        self.assertEqual(query["bad"], "?")
+        self.assertEqual(_unquote("%FF"), "?")
+        self.assertEqual(_unquote("% A"), "% A")
+
+    def test_net_manager_poll_handles_ticks_diff_wraparound(self):
+        mask = (1 << 30) - 1
+        half = 1 << 29
+
+        def fake_ticks_diff(a, b):
+            return ((a - b + half) & mask) - half
+
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.object(
+            time, "ticks_diff", side_effect=fake_ticks_diff, create=True
+        ):
+            nm = NetManager(self.pet, self.router, base_dir=tmpdir)
+            nm.ap_active = True
+            nm._ap_start_ms = (1 << 30) - 1000
+            # Wrap past 2^30 without reaching AP_TIMEOUT_MS
+            res1 = nm.poll(1000)
+            self.assertFalse(res1["ap_exited"])
+            # Advance past AP_TIMEOUT_MS across wraparound
+            res2 = nm.poll((nm._ap_start_ms + AP_TIMEOUT_MS) & mask)
+            self.assertTrue(res2["ap_exited"])
 
 
 if __name__ == "__main__":

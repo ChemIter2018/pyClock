@@ -1,9 +1,16 @@
 """Debounced single-button FSM and non-blocking LED pattern controller."""
+import time
 
 EVT_SHORT = "SHORT_CLICK"
 EVT_DOUBLE = "DOUBLE_CLICK"
 EVT_LONG = "LONG_PRESS"
 EVT_VERY_LONG = "VERY_LONG_PRESS"
+
+
+def _ticks_diff(a, b):
+    if hasattr(time, "ticks_diff"):
+        return time.ticks_diff(a, b)
+    return a - b
 
 
 class ButtonFSM:
@@ -30,7 +37,7 @@ class ButtonFSM:
             self._raw = pressed
             self._raw_since = now_ms
 
-        if pressed != self._stable and (now_ms - self._raw_since) >= self.debounce_ms:
+        if pressed != self._stable and _ticks_diff(now_ms, self._raw_since) >= self.debounce_ms:
             self._stable = pressed
             if pressed:
                 self._press_start = now_ms
@@ -39,7 +46,7 @@ class ButtonFSM:
                 if self._suppress_release:
                     self._suppress_release = False
                     return None
-                held = now_ms - self._press_start
+                held = _ticks_diff(now_ms, self._press_start)
                 if held >= self.long_ms:
                     self._pending_short = False
                     return EVT_LONG
@@ -51,13 +58,13 @@ class ButtonFSM:
                 return None
 
         if self._stable and not self._suppress_release:
-            if (now_ms - self._press_start) >= self.very_long_ms:
+            if _ticks_diff(now_ms, self._press_start) >= self.very_long_ms:
                 self._suppress_release = True
                 self._pending_short = False
                 return EVT_VERY_LONG
 
         if self._pending_short and not self._stable:
-            if (now_ms - self._pending_since) >= self.double_ms:
+            if _ticks_diff(now_ms, self._pending_since) >= self.double_ms:
                 self._pending_short = False
                 return EVT_SHORT
 
@@ -79,8 +86,8 @@ class LedPatternFSM:
         if ap_setup:
             return ((now_ms // 200) % 2) == 0
         if self._flash_start >= 0:
-            dt = now_ms - self._flash_start
-            if dt < 480:
+            dt = _ticks_diff(now_ms, self._flash_start)
+            if 0 <= dt < 480:
                 return (dt < 120) or (240 <= dt < 360)
             self._flash_start = -1
         if alert:

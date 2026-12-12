@@ -276,8 +276,8 @@ def main():
     files = collect_pet_files(PET_DIR)
 
     b = RawPasteBoard(args.port)
-    b.connect()
     try:
+        b.connect()
         if args.clean_legacy:
             b.clean_legacy_weather_files()
             print("Cleaned legacy weather assets")

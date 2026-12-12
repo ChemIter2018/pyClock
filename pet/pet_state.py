@@ -143,8 +143,9 @@ class PetState:
         period = "night" if is_night_hour(local_hour) else "day"
         if self._last_day_period is None:
             self._last_day_period = period
-            if period == "night" and not self.sleeping:
+            if period == "night" and not self.sleeping and not self._manual_sleep_override:
                 self.sleeping = True
+                self._acc_energy = 0
                 return True
             return False
         if period != self._last_day_period:
@@ -152,10 +153,12 @@ class PetState:
             self._manual_sleep_override = False
             if period == "night" and not self.sleeping:
                 self.sleeping = True
+                self._acc_energy = 0
                 self.add_log("夜深了，乖乖睡觉", time_label)
                 return True
             if period == "day" and self.sleeping:
                 self.sleeping = False
+                self._acc_energy = 0
                 self.add_log("天亮啦，元气醒来", time_label)
                 return True
         return False
@@ -300,6 +303,7 @@ class PetState:
             if self.stage == 0:
                 return {"ok": False, "effect": "heart", "msg": "蛋还没孵化哦", "evolved": False, "changed": False}
             self.sleeping = not self.sleeping
+            self._acc_energy = 0
             self._manual_sleep_override = True
             msg = "关灯睡觉啦" if self.sleeping else "叫醒它啦"
             self.add_log(msg, time_label)
@@ -324,20 +328,21 @@ class PetState:
 
         offline_sec = now_ep - self.last_epoch
         self.last_epoch = now_ep
-        if offline_sec < 600:
+        if offline_sec < 600 or self.stage == 0:
             return {"applied": False, "offline_sec": offline_sec, "msg": ""}
 
-        if self.stage > 0:
-            if self.hunger > 30:
-                self.hunger = max(30, self.hunger - min(10, offline_sec // 7200))
-            if self.mood > 25:
-                self.mood = max(25, self.mood - min(15, offline_sec // 3600 + 3))
-            self.energy = _clamp(self.energy + 20)
-            self.add_log("冬眠醒来，好想你！", time_label)
+        if self.hunger > 30:
+            self.hunger = max(30, self.hunger - min(10, offline_sec // 7200))
+        if self.mood > 25:
+            self.mood = max(25, self.mood - min(15, offline_sec // 3600 + 3))
+        self.energy = _clamp(self.energy + 20)
+        self.add_log("冬眠醒来，好想你！", time_label)
         return {"applied": True, "offline_sec": offline_sec, "msg": "冬眠醒来，好想你！"}
 
     def rename(self, new_name):
-        cleaned = str(new_name).strip()
+        if new_name is None or not isinstance(new_name, str):
+            return False
+        cleaned = new_name.strip()
         if not cleaned or len(cleaned) > 16:
             return False
         self.name = cleaned

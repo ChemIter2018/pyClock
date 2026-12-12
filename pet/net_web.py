@@ -95,6 +95,22 @@ button{background:#ffd662;color:#141826;font-weight:700}</style></head>
 <button type="submit">保存并返回宠物</button></form></div></body></html>"""
 
 
+_HEX = "0123456789abcdefABCDEF"
+
+
+def _ticks_diff(a, b):
+    if hasattr(time, "ticks_diff"):
+        return time.ticks_diff(a, b)
+    return a - b
+
+
+def _safe_decode(raw):
+    try:
+        return raw.decode("utf-8")
+    except UnicodeError:
+        return "".join(chr(b) if b < 128 else "?" for b in raw)
+
+
 def _unquote(s):
     s = s.replace("+", " ")
     out = bytearray()
@@ -102,15 +118,14 @@ def _unquote(s):
     n = len(s)
     while i < n:
         if s[i] == "%" and i + 2 < n:
-            try:
-                out.append(int(s[i + 1 : i + 3], 16))
+            h = s[i + 1 : i + 3]
+            if h[0] in _HEX and h[1] in _HEX:
+                out.append(int(h, 16))
                 i += 3
                 continue
-            except ValueError:
-                pass
         out.extend(s[i].encode("utf-8"))
         i += 1
-    return out.decode("utf-8", "replace")
+    return _safe_decode(out)
 
 
 def _parse_qs(qs):
@@ -133,7 +148,7 @@ def parse_http_request(raw_bytes):
         head, body = raw_bytes, b""
     else:
         head, body = raw_bytes[:sep], raw_bytes[sep + 4 :]
-    lines = head.decode("utf-8", "replace").split("\r\n")
+    lines = _safe_decode(head).split("\r\n")
     if not lines or " " not in lines[0]:
         return "", "", {}, body
     parts = lines[0].split(" ")
@@ -193,7 +208,7 @@ class WebRouter:
             if action not in ACTIONS:
                 return _json_resp(400, {"ok": False, "msg": "不支持的动作"})
             res = self.pet.perform_action(action, now_epoch=now_epoch, time_label=time_label)
-            if res["changed"] or res["effect"]:
+            if res["changed"]:
                 self._notify(res["effect"], res["evolved"])
             return _json_resp(200, {"ok": res["ok"], "msg": res["msg"], "state": self._state()})
 
@@ -229,7 +244,7 @@ class WebRouter:
 
     def handle_ap(self, method, path, query, body):
         if method == "POST" and path == "/save_wifi":
-            form = _parse_qs(body.decode("utf-8", "replace"))
+            form = _parse_qs(_safe_decode(body))
             ssid = form.get("ssid", "").strip()
             pwd = form.get("password", "")
             if not ssid:
@@ -325,6 +340,7 @@ class NetManager:
                 except Exception:
                     pass
             self.wifi_online = False
+            self.ip = ""
             self._ap = network.WLAN(network.AP_IF)
             self._ap.active(True)
             self._ap.config(essid=AP_SSID, authmode=0)
@@ -333,6 +349,11 @@ class NetManager:
             self._ap_start_ms = now_ms
             self._state = "AP_SETUP"
         except Exception:
+            if self._ap:
+                try:
+                    self._ap.active(False)
+                except Exception:
+                    pass
             self.ap_active = False
 
     def exit_ap_setup(self, now_ms=0):
@@ -392,7 +413,7 @@ class NetManager:
             sep = raw.find(b"\r\n\r\n")
             if sep >= 0:
                 clen = 0
-                for line in raw[:sep].decode("utf-8", "replace").split("\r\n")[1:]:
+                for line in _safe_decode(raw[:sep]).split("\r\n")[1:]:
                     if line.lower().startswith("content-length:"):
                         try:
                             clen = min(2048, max(0, int(line.split(":", 1)[1].strip())))
@@ -431,6 +452,7 @@ class NetManager:
                     pass
             gc.collect()
         if wifi_saved:
+            time.sleep(0.08)
             self.exit_ap_setup(now_ms)
             return True
         return False
@@ -438,7 +460,7 @@ class NetManager:
     def poll(self, now_ms):
         res = {"ntp_just_synced": False, "wifi_changed": False, "ap_exited": False}
         if self.ap_active:
-            if (now_ms - self._ap_start_ms) >= AP_TIMEOUT_MS:
+            if _ticks_diff(now_ms, self._ap_start_ms) >= AP_TIMEOUT_MS:
                 self.exit_ap_setup(now_ms)
                 res["ap_exited"] = True
                 return res
@@ -459,7 +481,7 @@ class NetManager:
                     pass
                 self._state = "ONLINE"
                 self._state_ms = now_ms
-            elif (now_ms - self._state_ms) >= 15000:
+            elif _ticks_diff(now_ms, self._state_ms) >= 15000:
                 if self._wlan:
                     try:
                         self._wlan.active(False)
@@ -481,7 +503,7 @@ class NetManager:
                 self._serve_one_http(now_ms)
 
         elif self._state == "OFFLINE":
-            if (now_ms - self._state_ms) >= 600000:
+            if _ticks_diff(now_ms, self._state_ms) >= 600000:
                 self.start_background(now_ms)
 
         return res

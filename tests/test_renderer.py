@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pet"))
 from pet_state import PetState  # noqa: E402
-from renderer import Renderer  # noqa: E402
+from renderer import POOP_SLOTS, Renderer  # noqa: E402
 
 
 class FakeLCD:
@@ -65,6 +65,37 @@ class TestRenderer(unittest.TestCase):
         ap_texts = [c[1] for c in lcd.calls if c[0] == "str"]
         self.assertTrue(any("pyPet-Setup" in t for t in ap_texts))
         self.assertTrue(any("192.168.4.1" in t for t in ap_texts))
+
+    def test_poop_slots_do_not_overlap_pet_sprite_and_stay_in_bounds(self):
+        self.assertEqual(len(POOP_SLOTS), 3)
+        for px, py in POOP_SLOTS:
+            self.assertGreaterEqual(px, 0)
+            self.assertLessEqual(px + 32, 240)
+            self.assertGreaterEqual(py, 0)
+            self.assertLessEqual(py + 32, 240)
+            # Pet sprite occupies x=[80, 160)
+            self.assertTrue(px + 32 <= 80 or px >= 160, f"Poop slot {(px, py)} overlaps pet [80, 160)")
+
+    def test_top_bar_redraws_on_hygiene_energy_and_empty_time_fallback(self):
+        lcd = FakeLCD()
+        r = Renderer(lcd)
+        pet = PetState({"stage": 1, "species": "baby_blob", "hunger": 50, "mood": 50, "hygiene": 25, "energy": 25})
+
+        r.render_main(pet, cursor_idx=0, anim_frame=0, effect_icon="", is_night=False, wifi_online=True, time_str="")
+        texts = [c[1] for c in lcd.calls if c[0] == "str"]
+        self.assertIn("--:--", texts)
+
+        # Changing only hygiene (across <25 boundary) triggers top-bar redraw
+        lcd.calls.clear()
+        pet.hygiene = 24
+        r.render_main(pet, cursor_idx=0, anim_frame=0, effect_icon="", is_night=False, wifi_online=True, time_str="")
+        self.assertGreater(len(lcd.calls), 0)
+
+        # Changing only energy triggers top-bar redraw
+        lcd.calls.clear()
+        pet.energy = 24
+        r.render_main(pet, cursor_idx=0, anim_frame=0, effect_icon="", is_night=False, wifi_online=True, time_str="")
+        self.assertGreater(len(lcd.calls), 0)
 
 
 if __name__ == "__main__":

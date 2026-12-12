@@ -3,6 +3,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zlib
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
@@ -141,6 +142,26 @@ class TestDeployPet(unittest.TestCase):
         self.assertIn("--clean-legacy", res.stdout)
         self.assertIn("--write-wifi", res.stdout)
         self.assertIn("--no-reset", res.stdout)
+
+    def test_main_closes_board_when_connect_raises(self):
+        closed = []
+
+        class _FailingBoard:
+            def __init__(self, port):
+                self.port = port
+
+            def connect(self):
+                raise RuntimeError("prompt timeout")
+
+            def close(self):
+                closed.append(True)
+
+        with mock.patch.object(deploy_pet, "RawPasteBoard", _FailingBoard), mock.patch.object(
+            sys, "argv", ["deploy_pet.py", "--port", "/dev/null"]
+        ):
+            with self.assertRaises(RuntimeError):
+                deploy_pet.main()
+        self.assertEqual(closed, [True])
 
 
 if __name__ == "__main__":

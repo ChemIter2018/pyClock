@@ -75,6 +75,26 @@ class TestStorage(unittest.TestCase):
             cfg2 = load_wifi_config(td)
             self.assertEqual(cfg2, {"SSID": "HomeNet", "PASSWORD": "pass123"})
 
+    def test_save_non_serializable_returns_false(self):
+        with tempfile.TemporaryDirectory() as td:
+            store = SaveStore(td)
+            self.assertFalse(store.save({"bad": object()}))
+            self.assertFalse(os.path.exists(store.tmp))
+
+    def test_wifi_config_rejects_none_ssid_and_non_dict_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertFalse(save_wifi_config(None, "x", td))
+            self.assertFalse(save_wifi_config(123, "x", td))
+            self.assertFalse(os.path.exists(os.path.join(td, "wifi.json")))
+
+            with open(os.path.join(td, "wifi.json"), "w", encoding="utf-8") as f:
+                f.write('{"SSID": null, "PASSWORD": "x"}')
+            self.assertIsNone(load_wifi_config(td))
+
+            with open(os.path.join(td, "wifi.json"), "w", encoding="utf-8") as f:
+                f.write('["not", "a", "dict"]')
+            self.assertIsNone(load_wifi_config(td))
+
 
 if __name__ == "__main__":
     unittest.main()

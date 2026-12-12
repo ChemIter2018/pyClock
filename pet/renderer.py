@@ -17,7 +17,7 @@ RED = (242, 82, 110)
 CYAN = (94, 198, 248)
 GRAY = (96, 106, 124)
 
-POOP_SLOTS = ((16, 136), (192, 136), (156, 136))
+POOP_SLOTS = ((16, 136), (198, 136), (162, 136))
 
 
 class Renderer:
@@ -69,13 +69,13 @@ class Renderer:
             self.d.drawRect(x + 1, y + 1, inner_w, h - 2, color, border=1, fillcolor=color)
 
     def _draw_top_bar(self, pet, wifi_online, time_str):
-        key = (wifi_online, time_str, pet.hunger // 4, pet.mood // 4)
+        key = (wifi_online, time_str, pet.hunger, pet.mood, pet.hygiene, pet.energy)
         if key == self._k_top:
             return
         self._k_top = key
         self.d.drawRect(0, 0, 240, 32, BAR_BG, border=1, fillcolor=BAR_BG)
         self._blit_grid(ICONS["wifi_on" if wifi_online else "wifi_off"], 6, 8, 1, BAR_BG)
-        self.d.printStr(time_str[:6], 28, 8, WHITE, size=2)
+        self.d.printStr(time_str[:6] or "--:--", 28, 8, WHITE, size=2)
         self._draw_mini_bar(116, 6, 54, 8, pet.hunger, ORANGE if pet.hunger >= 25 else RED)
         self._draw_mini_bar(116, 18, 54, 8, pet.mood, GREEN if pet.mood >= 25 else RED)
         self._draw_mini_bar(178, 6, 54, 8, pet.hygiene, CYAN if pet.hygiene >= 25 else RED)
@@ -189,7 +189,6 @@ class Renderer:
         if self._mode != "detail":
             self.invalidate()
             self._mode = "detail"
-            self.d.fill(CARD_BG)
         self._k_detail = key
 
         self.d.drawRect(0, 0, 240, 240, CARD_BG, border=1, fillcolor=CARD_BG)

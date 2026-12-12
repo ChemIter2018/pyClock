@@ -160,6 +160,59 @@ class TestPetState(unittest.TestCase):
         self.assertTrue(p.sync_day_night(7))
         self.assertFalse(p.sleeping)
 
+    def test_manual_sleep_override_respected_on_initial_sync_day_night(self):
+        p = PetState({"stage": 1, "species": "baby_blob", "sleeping": True})
+        # User manually wakes pet before first sync_day_night call
+        p.perform_action("sleep")
+        self.assertFalse(p.sleeping)
+        self.assertTrue(p._manual_sleep_override)
+        self.assertFalse(p.sync_day_night(23))
+        self.assertFalse(p.sleeping)
+
+    def test_acc_energy_resets_on_sleep_toggle(self):
+        p = PetState({"stage": 1, "species": "baby_blob", "energy": 50})
+        p.tick(1079)  # accumulate 1079s awake energy decay remainder
+        self.assertEqual(p._acc_energy, 1079)
+        p.perform_action("sleep")
+        self.assertTrue(p.sleeping)
+        self.assertEqual(p._acc_energy, 0)
+
+        p.tick(359)  # accumulate 359s sleep recovery remainder
+        self.assertEqual(p._acc_energy, 359)
+        p._last_day_period = "night"
+        self.assertTrue(p.sync_day_night(8))  # night -> day auto-wake
+        self.assertFalse(p.sleeping)
+        self.assertEqual(p._acc_energy, 0)
+
+        p.tick(500)
+        self.assertEqual(p._acc_energy, 500)
+        self.assertTrue(p.sync_day_night(23))  # day -> night auto-sleep
+        self.assertTrue(p.sleeping)
+        self.assertEqual(p._acc_energy, 0)
+
+    def test_hibernation_egg_stage_zero_and_idempotency(self):
+        egg = PetState({"stage": 0, "species": "egg", "last_epoch": 10000})
+        res = egg.apply_hibernation(10000 + 86400)
+        self.assertFalse(res["applied"])
+        self.assertEqual(res["offline_sec"], 86400)
+        self.assertEqual(res["msg"], "")
+        self.assertEqual(egg.last_epoch, 10000 + 86400)
+        self.assertTrue(egg._hibernation_done)
+
+        # Idempotent on same instance (adult/child too)
+        pet = PetState({"stage": 1, "species": "baby_blob", "last_epoch": 10000})
+        first = pet.apply_hibernation(10000 + 86400)
+        self.assertTrue(first["applied"])
+        second = pet.apply_hibernation(10000 + 172800)
+        self.assertEqual(second, {"applied": False, "offline_sec": 0, "msg": ""})
+
+    def test_rename_rejects_none_and_non_string(self):
+        p = PetState({"name": "团子"})
+        self.assertFalse(p.rename(None))
+        self.assertFalse(p.rename(12345))
+        self.assertFalse(p.rename("   "))
+        self.assertEqual(p.name, "团子")
+
 
 if __name__ == "__main__":
     unittest.main()
