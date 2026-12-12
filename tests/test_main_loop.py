@@ -18,7 +18,7 @@ class FakeLCD:
     def drawRect(self, x, y, w, h, color, border=1, fillcolor=None):
         pass
 
-    def printStr(self, text, x, y, color, size=1):
+    def printStr(self, text, x, y, color, size=1, backcolor=None):
         pass
 
     def write_buf(self, buf, x, y, w, h):

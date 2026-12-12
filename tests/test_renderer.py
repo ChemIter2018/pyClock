@@ -17,11 +17,12 @@ class FakeLCD:
     def drawRect(self, x, y, w, h, color, border=1, fillcolor=None):
         self.calls.append(("rect", x, y, w, h))
 
-    def printStr(self, text, x, y, color, size=1):
-        self.calls.append(("str", text, x, y, size))
+    def printStr(self, text, x, y, color, size=1, backcolor=None):
+        self.calls.append(("str", text, x, y, size, backcolor))
 
     def write_buf(self, buf, x, y, w, h):
         assert len(buf) == w * h * 2
+        assert len(buf) <= 7680, f"exceeds ESP32-C3 SPI limit: {len(buf)}"
         assert 0 <= x and x + w <= 240
         assert 0 <= y and y + h <= 240
         self.calls.append(("buf", x, y, w, h))
@@ -96,6 +97,42 @@ class TestRenderer(unittest.TestCase):
         pet.energy = 24
         r.render_main(pet, cursor_idx=0, anim_frame=0, effect_icon="", is_night=False, wifi_online=True, time_str="")
         self.assertGreater(len(lcd.calls), 0)
+
+    def test_render_main_draws_pet_in_spi_safe_strips_without_draw_rect(self):
+        lcd = FakeLCD()
+        r = Renderer(lcd)
+        pet = PetState({"stage": 1, "species": "baby_blob"})
+
+        r.render_main(pet, cursor_idx=0, anim_frame=0, effect_icon="", is_night=False, wifi_online=True, time_str="12:30")
+        self.assertFalse(any(c[0] == "rect" for c in lcd.calls))
+        # Pet sprite at anim_frame=0 sits at x=80, y=84, w=80, h=80 (split into <=7680B strips)
+        pet_strips = [c for c in lcd.calls if c[0] == "buf" and c[1] == 80 and c[3] == 80 and c[2] >= 84 and c[2] + c[4] <= 164]
+        self.assertGreaterEqual(len(pet_strips), 2)
+        cur_y = 84
+        total_h = 0
+        for _, x, y, w, h in pet_strips:
+            self.assertEqual((x, w), (80, 80))
+            self.assertEqual(y, cur_y)
+            self.assertLessEqual(w * h * 2, 7680)
+            cur_y += h
+            total_h += h
+        self.assertEqual(total_h, 80)
+
+        # Top bar, detail, and ap_setup also avoid drawRect and pass backcolor to printStr
+        top_strs = [c for c in lcd.calls if c[0] == "str"]
+        self.assertTrue(all(c[5] is not None for c in top_strs))
+
+        lcd.calls.clear()
+        r.render_detail(pet, ip="192.168.1.2", wifi_online=True)
+        self.assertFalse(any(c[0] == "rect" for c in lcd.calls))
+        detail_strs = [c for c in lcd.calls if c[0] == "str"]
+        self.assertTrue(len(detail_strs) > 0 and all(c[5] is not None for c in detail_strs))
+
+        lcd.calls.clear()
+        r.render_ap_setup("pyPet-Setup", "192.168.4.1")
+        self.assertFalse(any(c[0] == "rect" for c in lcd.calls))
+        ap_strs = [c for c in lcd.calls if c[0] == "str"]
+        self.assertTrue(len(ap_strs) > 0 and all(c[5] is not None for c in ap_strs))
 
 
 if __name__ == "__main__":

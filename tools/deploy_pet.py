@@ -74,46 +74,39 @@ class RawPasteBoard:
             if not self._fill():
                 time.sleep(0.001)
 
-    def connect(self):
-        """Open serial port, interrupt running code (with RTS reset fallback), and enter raw REPL."""
-        if serial is None:
-            raise RuntimeError("pyserial is required to connect over serial (install pyserial)")
-        self.s = serial.Serial(self.port, self.baud, timeout=0.05, write_timeout=2)
-        # Safe DTR/RTS order: release DTR before RTS so USB-JTAG stays out of download mode
-        self.s.dtr = False
-        self.s.rts = False
-        time.sleep(0.25)
-        self.s.dtr = True
+    def _interrupt_to_prompt(self, timeout_s, poll_s=0.05):
         t0 = time.time()
         buf = b""
-        while time.time() - t0 < 8.0:
+        while time.time() - t0 < timeout_s:
             self.s.write(b"\x03")
             d = self.s.read(4096)
             if d:
                 buf += d
                 if b">>>" in buf[-300:]:
-                    break
-            time.sleep(0.05)
-        if b">>>" not in buf[-300:]:
-            # Hardware reset via RTS with DTR=False, interrupt during boot
+                    return True, buf
+            time.sleep(poll_s)
+        return False, buf
+
+    def connect(self):
+        """Open serial port, interrupt running code (with RTS reset fallback), and enter raw REPL."""
+        if serial is None:
+            raise RuntimeError("pyserial is required to connect over serial (install pyserial)")
+        # Phase 1: gentle Ctrl-C without toggling DTR/RTS to avoid disrupting USB-Serial/JTAG on macOS
+        self.s = serial.Serial(self.port, self.baud, timeout=0.05, write_timeout=2)
+        time.sleep(0.15)
+        ok, buf = self._interrupt_to_prompt(2.5, poll_s=0.05)
+        if not ok:
+            # Phase 2: fallback hardware reset via RTS with DTR=False, interrupt during boot
             self.s.dtr = False
+            self.s.rts = False
             time.sleep(0.05)
             self.s.rts = True
             time.sleep(0.12)
             self.s.rts = False
             time.sleep(0.05)
             self.s.dtr = True
-            t0 = time.time()
-            buf = b""
-            while time.time() - t0 < 10.0:
-                self.s.write(b"\x03")
-                d = self.s.read(4096)
-                if d:
-                    buf += d
-                    if b">>>" in buf[-300:]:
-                        break
-                time.sleep(0.04)
-            if b">>>" not in buf[-300:]:
+            ok, buf = self._interrupt_to_prompt(8.0, poll_s=0.04)
+            if not ok:
                 raise RuntimeError(f"Could not reach MicroPython prompt: {buf[-200:]!r}")
         self._clear()
         self.s.write(b"\x01")

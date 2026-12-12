@@ -163,6 +163,36 @@ class TestDeployPet(unittest.TestCase):
                 deploy_pet.main()
         self.assertEqual(closed, [True])
 
+    def test_connect_phase1_succeeds_without_toggling_dtr_or_rts(self):
+        class _TrackingSerial(_FakeSerial):
+            def __init__(self, script_handler):
+                super().__init__(script_handler)
+                self.pin_writes = []
+
+            def __setattr__(self, name, value):
+                if name in ("dtr", "rts") and hasattr(self, "pin_writes"):
+                    self.pin_writes.append((name, value))
+                super().__setattr__(name, value)
+
+        def handler(ser, data):
+            if data == b"\x03":
+                ser.rx.extend(b"\r\n>>> ")
+            elif data == b"\x01":
+                ser.rx.extend(b"raw REPL; CTRL-B to exit\r\n>")
+
+        fake_ser = _TrackingSerial(handler)
+        fake_serial_mod = type("_SerialMod", (), {"Serial": staticmethod(lambda *a, **kw: fake_ser)})
+        board = deploy_pet.RawPasteBoard("/dev/cu.usbmodem1101")
+        with mock.patch.object(deploy_pet, "serial", fake_serial_mod), mock.patch.object(
+            deploy_pet.time, "sleep", return_value=None
+        ):
+            board.connect()
+
+        self.assertTrue(board.raw)
+        self.assertEqual(fake_ser.pin_writes, [])
+        self.assertIn(b"\x03", fake_ser.tx)
+        self.assertIn(b"\x01", fake_ser.tx)
+
 
 if __name__ == "__main__":
     unittest.main()

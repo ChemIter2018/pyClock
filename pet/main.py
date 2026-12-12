@@ -206,6 +206,7 @@ def run():
 
     lcd = tftlcd.LCD15(portrait=1)
     store = SaveStore("/")
+    gc.collect()
     app = PetApp(lcd, store, HardwareButton(9), HardwareLed(2), base_dir="/")
     print("pyPet boot ok; save=" + app.load_source + " species=" + app.pet.species)
 
