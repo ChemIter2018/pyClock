@@ -134,8 +134,12 @@ class PetApp:
             if self.pet.sync_day_night(local_hour, time_label=time_str):
                 self._mark_dirty(now_ms, immediate=False)
 
-        evt = self.btn_fsm.update(self.btn_hal.is_pressed(), now_ms)
-        self._handle_button(evt, now_ms, time_str, epoch)
+        if hasattr(self.btn_hal, "drain_samples"):
+            samples = self.btn_hal.drain_samples(now_ms)
+        else:
+            samples = ((self.btn_hal.is_pressed(), now_ms),)
+        for evt in self.btn_fsm.update_many(samples):
+            self._handle_button(evt, now_ms, time_str, epoch)
 
         elapsed_ms = _ticks_diff(now_ms, self._last_tick_ms)
         if elapsed_ms >= 1000:
@@ -199,6 +203,13 @@ def _ticks_add(a, delta):
     return a + delta
 
 
+def _sleep_ms(ms):
+    if hasattr(time, "sleep_ms"):
+        time.sleep_ms(ms)
+    else:
+        time.sleep(ms / 1000.0)
+
+
 def run():
     """Hardware entry point for ESP32-C3 with delayed WDT and GC safeguard."""
     import tftlcd
@@ -207,25 +218,29 @@ def run():
     lcd = tftlcd.LCD15(portrait=1)
     store = SaveStore("/")
     gc.collect()
-    app = PetApp(lcd, store, HardwareButton(9), HardwareLed(2), base_dir="/")
+    btn = HardwareButton(9)
+    app = PetApp(lcd, store, btn, HardwareLed(2), base_dir="/")
     print("pyPet boot ok; save=" + app.load_source + " species=" + app.pet.species)
 
     wdt = None
     start_ms = _ticks_ms()
-    while True:
-        try:
-            now = _ticks_ms()
-            app.step(now)
-            if wdt is None and _ticks_diff(now, start_ms) >= 2000:
-                wdt = WDT(timeout=60000)
-            if wdt is not None:
-                wdt.feed()
-            if hasattr(gc, "mem_free") and gc.mem_free() < 25000:
+    try:
+        while True:
+            try:
+                now = _ticks_ms()
+                app.step(now)
+                if wdt is None and _ticks_diff(now, start_ms) >= 2000:
+                    wdt = WDT(timeout=60000)
+                if wdt is not None:
+                    wdt.feed()
+                if hasattr(gc, "mem_free") and gc.mem_free() < 25000:
+                    gc.collect()
+            except Exception as e:
+                print("pyPet loop err:", e)
                 gc.collect()
-        except Exception as e:
-            print("pyPet loop err:", e)
-            gc.collect()
-        time.sleep(0.05)
+            _sleep_ms(15)
+    finally:
+        btn.deinit()
 
 
 if __name__ == "__main__":

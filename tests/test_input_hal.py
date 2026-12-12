@@ -11,6 +11,7 @@ from input_hal import (  # noqa: E402
     EVT_LONG,
     EVT_SHORT,
     EVT_VERY_LONG,
+    HardwareButton,
     LedPatternFSM,
 )
 
@@ -94,6 +95,108 @@ class TestInputHal(unittest.TestCase):
             led.trigger_event_flash(1000)
             self.assertFalse(led.update(900, ap_setup=False, alert=False))
             self.assertEqual(led._flash_start, -1)
+
+    def test_fast_double_click_edge_stream_without_redundant_polls_emits_double(self):
+        # Simulates a crisp 60ms tap, 70ms gap, 60ms tap captured by GPIO IRQ during a slow render
+        b = ButtonFSM()
+        samples = [
+            (True, 100),   # press 1 edge
+            (False, 160),  # release 1 edge (60ms press)
+            (True, 230),   # press 2 edge (70ms gap)
+            (False, 290),  # release 2 edge (60ms press)
+            (False, 320),  # poll after release 2
+            (False, 800),  # later poll must not emit spurious short click
+        ]
+        events = b.update_many(samples)
+        self.assertEqual(events, [EVT_DOUBLE])
+
+    def test_second_press_near_double_window_edge_does_not_fire_short_during_debounce(self):
+        # Release 1 at 100ms, press 2 starts at 480ms (inside 400ms window),
+        # poll at 495ms is still debouncing press 2 and must NOT expire pending short.
+        b = ButtonFSM(debounce_ms=20, double_ms=400)
+        events = b.update_many(
+            [
+                (True, 0),
+                (True, 30),
+                (False, 100),
+                (False, 130),
+                (True, 480),
+                (True, 495),   # only 15ms into press 2 debounce, 395ms after release 1
+                (True, 505),   # 25ms -> press 2 stabilized at 505ms (> 100+400)
+                (False, 560),
+                (False, 590),
+                (False, 1050),
+            ]
+        )
+        self.assertEqual(events, [EVT_DOUBLE])
+
+    def test_double_click_rejects_short_mechanical_bounce(self):
+        b = ButtonFSM(debounce_ms=20, double_ms=400)
+        events = b.update_many(
+            [
+                (True, 100),
+                (False, 103),  # 3ms bounce
+                (True, 106),
+                (False, 170),  # release 1
+                (True, 173),   # 3ms bounce
+                (False, 176),
+                (True, 250),   # press 2
+                (False, 315),  # release 2
+                (True, 318),   # 3ms bounce
+                (False, 321),
+                (False, 350),
+                (False, 800),
+            ]
+        )
+        self.assertEqual(events, [EVT_DOUBLE])
+
+    def test_hardware_button_irq_drain_clamps_monotonic_and_dedups(self):
+        class FakePin:
+            IN = 1
+            PULL_UP = 2
+            IRQ_FALLING = 4
+            IRQ_RISING = 8
+
+            def __init__(self, num, mode, pull):
+                self.val = 1
+                self.handler = None
+                self.trigger = None
+
+            def value(self):
+                return self.val
+
+            def irq(self, trigger=0, handler=None):
+                self.trigger = trigger
+                self.handler = handler
+
+        fake_machine = mock.MagicMock()
+        fake_machine.Pin = FakePin
+        clock = [100]
+
+        with mock.patch.dict(sys.modules, {"machine": fake_machine}):
+            hb = HardwareButton(9, ticks_fn=lambda: clock[0])
+            pin = hb._pin
+            self.assertEqual(pin.trigger, FakePin.IRQ_FALLING | FakePin.IRQ_RISING)
+            self.assertIsNotNone(pin.handler)
+
+            # Press, duplicate press bounce, release at t=160
+            pin.val = 0
+            clock[0] = 100
+            pin.handler(pin)
+            clock[0] = 102
+            pin.handler(pin)  # duplicate state ignored
+            pin.val = 1
+            clock[0] = 160
+            pin.handler(pin)
+
+            # Even if caller passes slightly older now_ms (e.g. captured before net.poll),
+            # drain_samples must never go backwards in time.
+            samples = hb.drain_samples(150)
+            self.assertEqual(samples, [(True, 100), (False, 160), (False, 160)])
+            self.assertEqual(hb.drain_samples(200), [(False, 200)])
+
+            hb.deinit()
+            self.assertIsNone(pin.handler)
 
 
 if __name__ == "__main__":

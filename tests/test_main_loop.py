@@ -33,6 +33,21 @@ class FakeBtn:
         return self.pressed
 
 
+class FakeIrqBtn:
+    def __init__(self):
+        self.pressed = False
+        self.queued = []
+
+    def is_pressed(self):
+        return self.pressed
+
+    def drain_samples(self, now_ms):
+        out = list(self.queued)
+        self.queued.clear()
+        out.append((self.pressed, now_ms))
+        return out
+
+
 class FakeLed:
     def __init__(self):
         self.state = False
@@ -148,6 +163,24 @@ class TestMainLoop(unittest.TestCase):
             app_default = PetApp(FakeLCD(), store, FakeBtn(), FakeLed(), base_dir=td)
             app_default.step(0)
             self.assertFalse(app_default.net.wifi_online)
+
+    def test_irq_buffered_fast_double_click_triggers_action_without_moving_cursor(self):
+        with tempfile.TemporaryDirectory() as td:
+            store = SaveStore(td)
+            lcd, btn, led, net = FakeLCD(), FakeIrqBtn(), FakeLed(), FakeNet()
+            app = PetApp(lcd, store, btn, led, net, base_dir=td)
+            app.step(0)
+            self.assertEqual(app.cursor_idx, 0)
+
+            # Fast double-click edges captured by IRQ between slow render frames
+            btn.queued = [(True, 100), (False, 160), (True, 230), (False, 290)]
+            btn.pressed = False
+            app.step(320)
+            app.step(800)
+
+            self.assertEqual(app.cursor_idx, 0)
+            self.assertEqual(app.pet.age_sec, 60)  # egg shake triggered immediately
+            self.assertEqual(app._effect_icon, "heart")
 
 
 if __name__ == "__main__":
